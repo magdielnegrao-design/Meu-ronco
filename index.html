@@ -34,6 +34,11 @@ small{color:var(--dim);font-size:13px}
 .peso{display:flex;align-items:center;gap:10px;font-size:15px}
 .peso input{font:inherit;font-size:16px;width:100px;padding:10px;border-radius:12px;border:1px solid #2d3550;background:#0f1424;color:var(--ink)}
 .tags{display:block;font-size:12px;color:var(--dim)}
+.resp{margin-top:14px;padding-top:12px;border-top:1px solid #232a40;font-size:15px}
+.row{display:grid;grid-template-columns:64px minmax(0,1fr) 34px;align-items:center;gap:8px;margin:6px 0;font-size:13px}
+.bar{height:14px;border-radius:7px;background:#232a40;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:7px}
+.cmp{padding:10px 0;border-bottom:1px solid #232a40;font-size:14px}
 </style>
 </head>
 <body>
@@ -50,6 +55,7 @@ small{color:var(--dim);font-size:13px}
     <div><b id="sBed">–</b><span>Tempo na cama</span></div>
     <div><b id="sSnore">–</b><span>Roncando</span></div>
   </div>
+  <div class="resp"><b>Fluxo respiratório</b> <small>(estimativa pelo som)</small><br><span id="sPausa">–</span></div>
 </div>
 
 <div class="card">
@@ -71,18 +77,45 @@ small{color:var(--dim);font-size:13px}
 </div>
 
 <div class="card">
+  <b>Tendência</b>
+  <small><br>Pontuação das últimas noites.</small>
+  <div id="trend"><small><br>Aparece depois da primeira noite salva.</small></div>
+</div>
+
+<div class="card">
+  <b>O que ajuda</b>
+  <small><br>Média da pontuação com e sem cada fator. Fica confiável com 3 noites ou mais de cada lado.</small>
+  <div id="comp"><small><br>Marque os fatores nas próximas noites para comparar.</small></div>
+</div>
+
+<div class="card">
   <b>Noites anteriores</b>
   <div id="hist"><small><br>Nenhuma salva.</small></div>
 </div>
 
-<small>Medição aproximada: o app mede barulho acima do silêncio do quarto, não diagnostica nada. Pontuação no estilo do SnoreLab (até 10 quieto, 10–25 leve, 25–50 alto, 50+ épico).</small>
+<small>Medição aproximada: o app mede barulho acima do silêncio do quarto, não diagnostica nada. As possíveis pausas (pontos vermelhos no gráfico) são ronco que para por 10 segundos ou mais e volta com um som forte. É só um sinal pelo som: o app não mede oxigênio, e só um exame do sono confirma apneia. Pontuação no estilo do SnoreLab (até 10 quieto, 10–25 leve, 25–50 alto, 50+ épico).</small>
 </main>
 
 <script>
 {
 const $=i=>document.getElementById(i);
 const COL=['#34505f','#3f9b86','#d6b07a','#d9693a'];
-let ctx,an,stream,rec,wake,timer,secTimer,start,secs=[],minutes=[],buf=[],clips=[],segLoud=0;
+let ctx,an,stream,rec,wake,timer,secTimer,start,secs=[],minutes=[],buf=[],clips=[],segLoud=0,pauses=[],quiet=0;
+// Possível pausa: ronco nos 30 s antes, depois 10 a 90 s de silêncio, depois um som forte (respiração de retomada).
+function checkPause(c,ex){
+  if(c===0&&ex<3){quiet++;return}
+  if(quiet>=10&&quiet<=90&&c>=2){
+    const end=secs.length-1-quiet,from=Math.max(0,end-30);
+    let sn=0;for(let i=from;i<end;i++)if(secs[i]>=1)sn++;
+    if(sn>=5)pauses.push(end+1);
+  }
+  quiet=0;
+}
+function pauseText(p,len){
+  if(len<600)return '–';
+  const h=len/3600,r=p.length/h;
+  return p.length+' possíveis pausas ('+r.toFixed(1)+' por hora) · '+(r<5?'padrão tranquilo':r<15?'vale observar nas próximas noites':'repetiu muito: vale falar com um médico do sono');
+}
 
 function cls(x){return x<6?0:x<12?1:x<20?2:3}
 function fmt(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+'h '+m+'min':m+'min'}
@@ -95,7 +128,7 @@ async function begin(){
   ctx=new AudioContext();an=ctx.createAnalyser();an.fftSize=2048;
   ctx.createMediaStreamSource(stream).connect(an);
   try{wake=await navigator.wakeLock.request('screen')}catch(e){}
-  secs=[];minutes=[];buf=[];clips=[];start=Date.now();
+  secs=[];minutes=[];buf=[];clips=[];pauses=[];quiet=0;start=Date.now();
   $('clips').innerHTML='<small><br>Nenhum ainda.</small>';
   const data=new Float32Array(an.fftSize);let acc=[],levels=[];
   timer=setInterval(()=>{an.getFloatTimeDomainData(data);let s=0;for(const v of data)s+=v*v;acc.push(Math.sqrt(s/data.length))},100);
@@ -109,6 +142,7 @@ async function begin(){
     const ex=Math.max(0,db-base);
     const c=levels.length<20?0:cls(ex);
     secs.push(c);if(c>=2)segLoud=Math.max(segLoud,ex);
+    if(levels.length>=20)checkPause(c,ex);
     const mi=Math.floor((secs.length-1)/60);
     minutes[mi]=minutes[mi]||{c:0,x:0};
     if(c>minutes[mi].c)minutes[mi].c=c;
@@ -148,18 +182,20 @@ function stop(){
   s&&s.getTracks().forEach(t=>t.stop());
   ctx&&ctx.close();wake&&wake.release().catch(()=>{});
   draw();
-  const night={d:start,len:secs.length,snore:secs.filter(c=>c).length,score:score(secs),f:[...on],peso:$('peso').value||'',min:minutes.map(m=>m?[m.c,Math.round(m.x)]:[0,0])};
+  const night={d:start,len:secs.length,snore:secs.filter(c=>c).length,score:score(secs),f:[...on],peso:$('peso').value||'',pz:pauses.slice(),min:minutes.map(m=>m?[m.c,Math.round(m.x)]:[0,0])};
   try{const h=JSON.parse(localStorage.getItem('ronco')||'[]');h.unshift(night);localStorage.setItem('ronco',JSON.stringify(h.slice(0,30)))}catch(e){}
   history();
   $('live').textContent='Noite salva.';
   $('go').textContent='Começar gravação';$('go').classList.remove('on');
 }
 
-function draw(mins=minutes,len=secs.length,sc,sn){
+function draw(mins=minutes,len=secs.length,sc,sn,pz=pauses){
   const cv=$('cv'),r=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
   cv.width=W*r;cv.height=H*r;const g=cv.getContext('2d');g.scale(r,r);g.clearRect(0,0,W,H);
   const n=Math.max(mins.length,60),bw=W/n;
   mins.forEach((m,i)=>{if(!m)return;const h=Math.max(3,Math.min(1,m.x/30)*(H-24));g.fillStyle=COL[m.c];g.fillRect(i*bw,H-20-h,Math.max(bw-.5,1),h)});
+  g.fillStyle='#e05a5a';pz.forEach(s=>{const x=(s/60)*bw;g.beginPath();g.arc(x,6,3.5,0,7);g.fill()});
+  $('sPausa').textContent=pauseText(pz,len);
   g.fillStyle='#8a93ad';g.font='12px system-ui';
   const t0=start||Date.now();
   for(let i=60;i<n;i+=60){const d=new Date(t0+i*60000);g.fillText(d.getHours()+'h',i*bw-8,H-4)}
@@ -173,7 +209,13 @@ function history(){
   let h=[];try{h=JSON.parse(localStorage.getItem('ronco')||'[]')}catch(e){}
   if(!h.length)return;
   $('hist').innerHTML=h.map((n,i)=>'<div class="hist" data-i="'+i+'"><span>'+new Date(n.d).toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'})+'<span class="tags">'+(n.f||[]).join(', ')+(n.peso?(n.f&&n.f.length?', ':'')+n.peso+' kg':'')+'</span></span><span>'+fmt(n.len)+'</span><b>'+n.score+'</b></div>').join('');
-  $('hist').onclick=e=>{const el=e.target.closest('.hist');if(!el)return;const n=h[el.dataset.i];start=n.d;draw(n.min.map(([c,x])=>({c,x})),n.len,n.score,n.snore)};
+  $('hist').onclick=e=>{const el=e.target.closest('.hist');if(!el)return;const n=h[el.dataset.i];start=n.d;draw(n.min.map(([c,x])=>({c,x})),n.len,n.score,n.snore,n.pz||[])};
+  const col=s=>s<10?COL[0]:s<25?COL[1]:s<50?COL[2]:COL[3];
+  $('trend').innerHTML=h.slice(0,14).reverse().map(n=>'<div class="row"><span>'+new Date(n.d).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+'</span><div class="bar"><i style="width:'+Math.min(100,n.score/60*100)+'%;background:'+col(n.score)+'"></i></div><b>'+n.score+'</b></div>').join('');
+  const avg=a=>a.length?Math.round(a.reduce((s,n)=>s+n.score,0)/a.length):null;
+  const rows=FACTS.map(f=>{const w=h.filter(n=>(n.f||[]).includes(f)),wo=h.filter(n=>!(n.f||[]).includes(f));if(!w.length||!wo.length)return '';const a=avg(w),b=avg(wo),d=a-b;
+    return '<div class="cmp"><b>'+f+'</b><br>Com: '+a+' ('+w.length+' noites) · Sem: '+b+' ('+wo.length+' noites) · '+(d<=-3?'<span style="color:#3f9b86">ajudou '+(-d)+' pontos</span>':d>=3?'<span style="color:#d9693a">piorou '+d+' pontos</span>':'sem diferença clara')+'</div>'}).join('');
+  if(rows)$('comp').innerHTML=rows;
 }
 
 const FACTS=['Dilatador nasal','Dormi de lado','Bebida alcoólica','Refeição tarde','Bem agasalhado','Nariz entupido','Muito cansado'];

@@ -38,6 +38,7 @@ small{color:var(--dim);font-size:13px}
 .row{display:grid;grid-template-columns:64px minmax(0,1fr) 34px;align-items:center;gap:8px;margin:6px 0;font-size:13px}
 .bar{height:14px;border-radius:7px;background:#232a40;overflow:hidden}
 .bar i{display:block;height:100%;border-radius:7px}
+.imp{display:inline-flex;align-items:center;min-height:44px;padding:10px 16px;border-radius:999px;font-size:15px;font-weight:600;background:#232a40;cursor:pointer}
 .cmp{padding:10px 0;border-bottom:1px solid #232a40;font-size:14px}
 </style>
 </head>
@@ -91,6 +92,11 @@ small{color:var(--dim);font-size:13px}
 <div class="card">
   <b>Noites anteriores</b>
   <div id="hist"><small><br>Nenhuma salva.</small></div>
+  <div class="chips" style="margin-top:16px">
+    <button type="button" id="bk">Salvar backup</button>
+    <label class="imp">Restaurar backup<input id="rs" type="file" accept=".json,application/json" hidden></label>
+  </div>
+  <small id="bkmsg">O backup baixa um arquivo com todas as noites. Guarde no Google Drive ou mande pra você no WhatsApp.</small>
 </div>
 
 <small>Medição aproximada: o app mede barulho acima do silêncio do quarto, não diagnostica nada. As possíveis pausas (pontos vermelhos no gráfico) são ronco que para por 10 segundos ou mais e volta com um som forte. É só um sinal pelo som: o app não mede oxigênio, e só um exame do sono confirma apneia. Pontuação no estilo do SnoreLab (até 10 quieto, 10–25 leve, 25–50 alto, 50+ épico).</small>
@@ -183,7 +189,7 @@ function stop(){
   ctx&&ctx.close();wake&&wake.release().catch(()=>{});
   draw();
   const night={d:start,len:secs.length,snore:secs.filter(c=>c).length,score:score(secs),f:[...on],peso:$('peso').value||'',pz:pauses.slice(),min:minutes.map(m=>m?[m.c,Math.round(m.x)]:[0,0])};
-  try{const h=JSON.parse(localStorage.getItem('ronco')||'[]');h.unshift(night);localStorage.setItem('ronco',JSON.stringify(h.slice(0,30)))}catch(e){}
+  try{const h=JSON.parse(localStorage.getItem('ronco')||'[]');h.unshift(night);localStorage.setItem('ronco',JSON.stringify(h.slice(0,180)))}catch(e){}
   history();
   $('live').textContent='Noite salva.';
   $('go').textContent='Começar gravação';$('go').classList.remove('on');
@@ -225,6 +231,26 @@ $('facts').onclick=e=>{const b=e.target.closest('button');if(!b)return;const f=b
 try{$('peso').value=localStorage.getItem('ronco-peso')||''}catch(e){}
 $('peso').onchange=()=>{try{localStorage.setItem('ronco-peso',$('peso').value)}catch(e){}};
 $('go').onclick=()=>stream?stop():begin();
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+$('bk').onclick=()=>{
+  let h='[]';try{h=localStorage.getItem('ronco')||'[]'}catch(e){}
+  const n=JSON.parse(h).length;if(!n){$('bkmsg').textContent='Ainda não tem nenhuma noite salva.';return}
+  const d=new Date(),nm='meu-ronco-backup-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'.json';
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([h],{type:'application/json'}));a.download=nm;document.body.appendChild(a);a.click();a.remove();
+  $('bkmsg').textContent='Backup com '+n+' noites baixado como '+nm+'. Fica na pasta Downloads.';
+};
+$('rs').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const inc=JSON.parse(await f.text());if(!Array.isArray(inc))throw 0;
+    let cur=[];try{cur=JSON.parse(localStorage.getItem('ronco')||'[]')}catch(_){}
+    const seen=new Set(cur.map(n=>n.d));const add=inc.filter(n=>n&&n.d&&!seen.has(n.d));
+    const all=cur.concat(add).sort((a,b)=>b.d-a.d);
+    localStorage.setItem('ronco',JSON.stringify(all));
+    $('bkmsg').textContent='Restaurado: '+add.length+' noites novas, '+all.length+' no total.';history();
+  }catch(_){$('bkmsg').textContent='Esse arquivo não é um backup do Meu Ronco.'}
+  e.target.value='';
+};
 document.addEventListener('visibilitychange',async()=>{if(stream&&document.visibilityState==='visible'){try{wake=await navigator.wakeLock.request('screen')}catch(e){}}});
 addEventListener('resize',()=>draw());
 history();draw();
